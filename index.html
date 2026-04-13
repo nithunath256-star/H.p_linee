@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cloud Support | Interface</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-storage-compat.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap');
+        body { background: #ffffff; color: #1a202c; font-family: 'Plus Jakarta Sans', sans-serif; height: 100vh; display: flex; flex-direction: column; }
+        .chat-area { flex: 1; overflow-y: auto; padding: 20px; background-color: #f7fafc; }
+        .user-bubble { background: #3182ce; color: white; border-radius: 15px 15px 0 15px; align-self: flex-end; }
+        .admin-bubble { background: #edf2f7; color: #2d3748; border-radius: 15px 15px 15px 0; align-self: flex-start; }
+        .input-box { background: white; border-top: 1px solid #e2e8f0; padding: 12px 20px; }
+        #loader { display: none; height: 3px; background: #3182ce; position: fixed; top: 0; width: 100%; z-index: 50; }
+    </style>
+</head>
+<body>
+    <div id="loader"></div>
+    
+    <header class="p-4 bg-white border-b flex items-center justify-between shadow-sm">
+        <div class="flex items-center gap-3">
+            <button onclick="history.back()" class="text-gray-500"><i class="fas fa-chevron-left"></i></button>
+            <div class="h-10 w-10 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center font-bold">CS</div>
+            <div>
+                <h1 class="text-sm font-extrabold uppercase tracking-tight">Support Center</h1>
+                <p class="text-[10px] text-green-500 font-bold flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 bg-green-500 rounded-full animate-ping"></span> Live
+                </p>
+            </div>
+        </div>
+        <i class="fas fa-check-circle text-blue-500"></i>
+    </header>
+
+    <div id="chat-box" class="chat-area flex flex-col gap-4"></div>
+
+    <div class="input-box">
+        <div class="flex items-center gap-3 max-w-5xl mx-auto">
+            <input type="file" id="media-file" class="hidden" onchange="uploadFile(this.files[0])">
+            <button onclick="document.getElementById('media-file').click()" class="text-gray-400 hover:text-blue-500 transition">
+                <i class="fas fa-paperclip text-xl"></i>
+            </button>
+            
+            <input id="user-input" type="text" placeholder="Write a message..." 
+                   class="flex-1 bg-gray-100 border-none rounded-full px-5 py-2.5 text-sm focus:ring-2 focus:ring-blue-400 outline-none">
+            
+            <button id="record-btn" onmousedown="startMic()" onmouseup="stopMic()" class="text-gray-400 hover:text-red-500">
+                <i class="fas fa-microphone text-xl"></i>
+            </button>
+
+            <button onclick="sendMessage()" class="bg-blue-600 text-white h-11 w-11 rounded-full flex items-center justify-center shadow-md hover:bg-blue-700 transition active:scale-90">
+                <i class="fas fa-paper-plane"></i>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Aapka Original Firebase Config
+        const firebaseConfig = {
+            apiKey: "AIzaSyDx4Op4Z93ut30pIfnmSqW8EB4yrb772XA",
+            databaseURL: "https://tiger-8249f-default-rtdb.firebaseio.com",
+            projectId: "tiger-8249f",
+            storageBucket: "tiger-8249f.appspot.com"
+        };
+        
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        const auth = firebase.auth();
+        const storage = firebase.storage();
+
+        let userSession = null;
+        let recorder;
+        let chunks = [];
+
+        // Auth Listener
+        auth.onAuthStateChanged(user => {
+            if(user) { 
+                userSession = user; 
+                initChat(); 
+            } else { 
+                console.log("No user logged in");
+                // Yahan aap login page ka link de sakte hain agar user logged in na ho
+            }
+        });
+
+        // Load Messages from Firebase
+        function initChat() {
+            db.ref('chats/' + userSession.uid).on('value', snap => {
+                const chatContainer = document.getElementById('chat-box');
+                chatContainer.innerHTML = "";
+                snap.forEach(item => {
+                    const data = item.val();
+                    const isMe = data.sender === 'user';
+                    let htmlContent = data.text ? `<span>${data.text}</span>` : '';
+                    
+                    if(data.type === 'image') htmlContent = `<img src="${data.url}" class="rounded-lg max-w-[200px] border">`;
+                    if(data.type === 'video') htmlContent = `<video src="${data.url}" controls class="rounded-lg max-w-[200px]"></video>`;
+                    if(data.type === 'audio') htmlContent = `<audio src="${data.url}" controls class="w-full"></audio>`;
+
+                    chatContainer.innerHTML += `
+                        <div class="max-w-[75%] p-3 text-sm shadow-sm ${isMe ? 'user-bubble self-end' : 'admin-bubble self-start'}">
+                            ${htmlContent}
+                            <div class="text-[8px] mt-1 opacity-70 text-right">${new Date(data.timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
+                        </div>`;
+                });
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+            });
+        }
+
+        // Send Text Message
+        function sendMessage() {
+            const inputField = document.getElementById('user-input');
+            const msg = inputField.value.trim();
+            if(!msg || !userSession) return;
+
+            const payload = {
+                text: msg,
+                type: 'text',
+                sender: 'user',
+                timestamp: Date.now(),
+                email: userSession.email
+            };
+
+            db.ref('chats/' + userSession.uid).push(payload);
+            updateSupportList(msg);
+            inputField.value = "";
+        }
+
+        // Enter key to send
+        document.getElementById('user-input').addEventListener('keypress', (e) => {
+            if(e.key === 'Enter') sendMessage();
+        });
+
+        function updateSupportList(lastText) {
+            db.ref('support_tracking/' + userSession.uid).set({
+                lastMsg: lastText,
+                email: userSession.email,
+                uid: userSession.uid,
+                updatedAt: Date.now()
+            });
+        }
+
+        // Media Upload
+        async function uploadFile(file) {
+            if(!file || !userSession) return;
+            const loader = document.getElementById('loader');
+            loader.style.display = 'block';
+
+            const path = `uploads/${userSession.uid}/${Date.now()}_${file.name}`;
+            const ref = storage.ref(path);
+            
+            const task = ref.put(file);
+            task.on('state_changed', s => {
+                loader.style.width = (s.bytesTransferred / s.totalBytes * 100) + '%';
+            }, err => {
+                alert("Upload failed!");
+                loader.style.display = 'none';
+            }, async () => {
+                const downloadURL = await ref.getDownloadURL();
+                const type = file.type.startsWith('image') ? 'image' : 'video';
+                
+                db.ref('chats/' + userSession.uid).push({
+                    url: downloadURL,
+                    type: type,
+                    sender: 'user',
+                    timestamp: Date.now()
+                });
+                
+                loader.style.display = 'none';
+                loader.style.width = '0%';
+            });
+        }
+
+        // Simple Voice Logic
+        async function startMic() {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            recorder = new MediaRecorder(stream);
+            recorder.ondataavailable = e => chunks.push(e.data);
+            recorder.onstop = () => {
+                const blob = new Blob(chunks, { type: 'audio/ogg' });
+                uploadFile(new File([blob], "voice_note.ogg"));
+                chunks = [];
+            };
+            recorder.start();
+        }
+        function stopMic() { if(recorder) recorder.stop(); }
+    </script>
+</body>
+</html>
